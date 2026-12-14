@@ -231,7 +231,7 @@ fun EditorCanvas(
                             val up = waitForUpOrCancellation() ?: return@awaitEachGesture
                             val hit = hitsAt(rectsOf(view, insetPx, topPx), up.position)
                                 .minByOrNull { id -> rectOf(rectsOf(view, insetPx, topPx), ItemGroups.keyOf(id))?.let { it.width() * it.height() } ?: Float.MAX_VALUE }
-                            hit?.let { ItemGroups.keyOf(it) }?.takeIf { ItemGroups.itemId(it) != null }?.let(currentToggleGrouping)
+                            (hit?.let { ItemGroups.keyOf(it) } ?: itemAt(rectsOf(view, insetPx, topPx), up.position))?.takeIf { ItemGroups.itemId(it) != null }?.let(currentToggleGrouping)
                             return@awaitEachGesture
                         }
                         val rects = boxesOf(view, insetPx, topPx)
@@ -513,7 +513,7 @@ private fun RectF.reaches(position: Offset, slop: Float): Boolean =
 
 private fun cycleTarget(rects: Map<String, RectF>, position: Offset, selected: String?): String? {
     val hits = hitsAt(rects, position).sortedBy { id -> rects.getValue(id).let { it.width() * it.height() } }
-    val first = hits.firstOrNull() ?: return null
+    val first = hits.firstOrNull() ?: return itemAt(rects, position)
     val key = ItemGroups.keyOf(first)
     val members = hits.filter { ItemGroups.belongs(key, it) }
     return when {
@@ -523,6 +523,11 @@ private fun cycleTarget(rects: Map<String, RectF>, position: Offset, selected: S
         else -> members.getOrNull(members.indexOf(selected) + 1) ?: key
     }
 }
+
+private fun itemAt(rects: Map<String, RectF>, position: Offset): String? =
+    rects.keys.map { ItemGroups.keyOf(it) }.distinct()
+        .mapNotNull { key -> rectOf(rects, key)?.takeIf { it.reaches(position, HIT_SLOP) }?.let { key to it } }
+        .minByOrNull { (_, rect) -> rect.width() * rect.height() }?.first
 
 private fun rectOf(rects: Map<String, RectF>, id: String?): RectF? {
     id ?: return null
@@ -546,7 +551,7 @@ private fun dragTarget(rects: Map<String, RectF>, position: Offset, selected: St
     val hits = hitsAt(rects, position)
     if (selected != null && selected in hits) return selected
     if (ItemGroups.isGroup(selected) && rectOf(rects, selected)?.reaches(position, HIT_SLOP) == true) return selected
-    val first = hits.minByOrNull { id -> rects.getValue(id).let { it.width() * it.height() } } ?: return null
+    val first = hits.minByOrNull { id -> rects.getValue(id).let { it.width() * it.height() } } ?: return itemAt(rects, position)
     return if (selected != null && !ItemGroups.isGroup(selected) && ItemGroups.belongs(ItemGroups.keyOf(first), selected)) first else ItemGroups.keyOf(first)
 }
 
