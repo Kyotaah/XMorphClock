@@ -3,6 +3,8 @@ package com.drdisagree.xmorphclock.data.source
 import com.drdisagree.xmorphclock.BuildConfig
 import com.drdisagree.xmorphclock.data.mapper.LrcMapper
 import com.drdisagree.xmorphclock.data.mapper.LrcMuxJsonMapper
+import com.drdisagree.xmorphclock.data.mapper.LrcRedJsonMapper
+import com.drdisagree.xmorphclock.data.mapper.LrcRedTtmlMapper
 import com.drdisagree.xmorphclock.domain.model.Lyrics
 import com.drdisagree.xmorphclock.domain.model.LyricsVersion
 import java.io.IOException
@@ -64,21 +66,44 @@ object OnlineLyricsSource {
     }
 
     private fun candidates(key: String, query: LyricsQuery, album: String?, durationMs: Long, quick: Boolean): List<OnlineLyricsCandidate> {
+        val sources = listOf(
+            { lrcred(key, query, durationMs, quick) },
+            { listOfNotNull(lrcmux(key, query, album, durationMs)) },
+            { lrclib(key, query, durationMs) }
+        )
+        val found = ArrayList<OnlineLyricsCandidate>()
         var failure: IOException? = null
-        val muxed = try {
-            lrcmux(key, query, album, durationMs)
-        } catch (error: IOException) {
-            failure = error
-            null
+        sources.forEach { source ->
+            val result = try {
+                source()
+            } catch (error: IOException) {
+                if (failure == null) failure = error
+                return@forEach
+            }
+            found += result
+            if (quick && result.any { (it.gapSeconds ?: 0.0) <= toleranceOf(query) }) return found
         }
-        if (quick && muxed != null && (muxed.gapSeconds ?: 0.0) <= toleranceOf(query)) return listOf(muxed)
-        val library = try {
-            lrclib(key, query, durationMs)
-        } catch (error: IOException) {
-            if (muxed == null) throw failure ?: error
-            emptyList()
-        }
-        return listOfNotNull(muxed) + library
+        failure?.let { if (found.isEmpty()) throw it }
+        return found
+    }
+
+    private fun lrcred(key: String, query: LyricsQuery, durationMs: Long, quick: Boolean): List<OnlineLyricsCandidate> {
+        val terms = listOfNotNull(query.title, query.artist).joinToString(" ")
+        val body = get(LRCRED_SEARCH_URL + queryOf(listOf("q" to terms))) ?: return emptyList()
+        return LrcRedJsonMapper.hits(body)
+            .filter { LyricsQueries.sameTitle(query.title, it.title) && LyricsQueries.sameArtist(query.artist, it.artist) }
+            .distinctBy { it.isrc }
+            .sortedBy { gapOf(it.seconds, durationMs) ?: 0.0 }
+            .take(LRCRED_TRIES)
+            .asSequence()
+            .mapNotNull { hit ->
+                val ttml = get(LRCRED_SONG_URL + hit.isrc + TTML_EXTENSION, TTML_TYPE) ?: return@mapNotNull null
+                val lyrics = LrcRedTtmlMapper.fromTtml(key, ttml) ?: return@mapNotNull null
+                val version = LyricsVersion(LRCRED_ID + hit.isrc, LRCRED, hit.artist, hit.seconds, lyrics)
+                OnlineLyricsCandidate(version, gapOf(hit.seconds, durationMs))
+            }
+            .take(if (quick) 1 else LRCRED_VERSIONS)
+            .toList()
     }
 
     private fun lrcmux(key: String, query: LyricsQuery, album: String?, durationMs: Long): OnlineLyricsCandidate? {
@@ -136,13 +161,13 @@ object OnlineLyricsSource {
     private fun queryOf(params: List<Pair<String, String>>): String =
         params.joinToString("&", prefix = "?") { (name, value) -> "$name=${URLEncoder.encode(value, Charsets.UTF_8.name())}" }
 
-    private fun get(url: String): String? {
+    private fun get(url: String, accept: String = JSON_TYPE): String? {
         val connection = URL(url).openConnection() as HttpURLConnection
         return try {
             connection.connectTimeout = TIMEOUT_MS
             connection.readTimeout = TIMEOUT_MS
             connection.setRequestProperty("User-Agent", USER_AGENT)
-            connection.setRequestProperty("Accept", "application/json")
+            connection.setRequestProperty("Accept", accept)
             when (connection.responseCode) {
                 HttpURLConnection.HTTP_OK -> connection.inputStream.bufferedReader().use { it.readText() }
                 HttpURLConnection.HTTP_NOT_FOUND -> null
@@ -153,9 +178,18 @@ object OnlineLyricsSource {
         }
     }
 
+    private const val LRCRED_SEARCH_URL = "https://lrc.red/search.json"
+    private const val LRCRED_SONG_URL = "https://lrc.red/s/"
     private const val LRCMUX_URL = "https://api.lrcmux.dev/get"
     private const val LRCLIB_URL = "https://lrclib.net/api/search"
-    private const val USER_AGENT = "XMorphClock/" + BuildConfig.VERSION_NAME
+    private const val USER_AGENT = "XMorphClock/" + BuildConfig.VERSION_NAME + " (+https://github.com/Mahmud0808/XMorphClock)"
+    private const val JSON_TYPE = "application/json"
+    private const val TTML_TYPE = "application/ttml+xml"
+    private const val TTML_EXTENSION = ".ttml"
+    private const val LRCRED = "lrc.red"
+    private const val LRCRED_ID = "lrcred:"
+    private const val LRCRED_TRIES = 4
+    private const val LRCRED_VERSIONS = 3
     private const val SYNCED = "syncedLyrics"
     private const val TRACK_NAME = "trackName"
     private const val ARTIST_NAME = "artistName"

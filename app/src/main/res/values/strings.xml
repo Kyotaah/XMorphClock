@@ -613,7 +613,7 @@
     <string name="label_when_no_lyrics">When there are no lyrics</string>
     <string name="label_word_highlight">Word highlight</string>
     <string name="setting_lyrics_online">Online lyrics</string>
-    <string name="setting_lyrics_online_summary">Find synced lyrics on lrcmux and LRCLIB</string>
+    <string name="setting_lyrics_online_summary">Find synced lyrics on &lt;a href=\"https://lrc.red\"&gt;lrc.red&lt;/a&gt;, lrcmux and LRCLIB</string>
     <string name="lyrics_from_player">Lyrics from the player</string>
     <string name="lyrics_found_online">Lyrics found online</string>
     <string name="lyrics_other_length">Song length differs, timing may be off</string>

@@ -32,6 +32,14 @@ internal object LyricsQueries {
         return wanted.contains(got) || got.contains(wanted)
     }
 
+    fun sameArtist(query: String?, found: String?): Boolean {
+        if (query.isNullOrBlank() || found.isNullOrBlank()) return true
+        val wanted = normalize(cleanArtist(query))
+        val got = normalize(found)
+        if (wanted.isEmpty() || got.isEmpty()) return true
+        return wanted.contains(got) || got.contains(wanted)
+    }
+
     fun cleanTitle(title: String): String = title
         .replace(BRACKETS, " ")
         .substringBefore(PIPE)
