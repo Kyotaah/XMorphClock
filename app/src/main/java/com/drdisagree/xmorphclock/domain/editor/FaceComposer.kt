@@ -55,13 +55,7 @@ object FaceComposer {
         if (items.size == 1 && items[0].clock && items[0].isDefault) return parts.copy(clock = face.copy(depthBehind = null))
         val large = face.large as? StackNode ?: return parts
         val small = face.small as? StackNode ?: return parts
-        fun child(root: FaceNode?, item: CompositionItem): FaceNode? = (root as? StackNode)?.children?.firstOrNull { node ->
-            val first = firstLayer(node) ?: return@firstOrNull false
-            if (item.clock) isClockLayer(first) else itemOf(first) == item.id
-        }
         val clockItem = items.firstOrNull { it.clock }
-        fun unscaled(node: FaceNode?, item: CompositionItem, state: ItemState): FaceNode? =
-            node?.let { FaceEditor.scaleNode(it, 1f / item.scale(state)) }
         val clock = clockItem?.let { item ->
             val largeChild = unscaled(child(large, item), item, ItemState.LARGE)
             val smallChild = unscaled(child(small, item), item, ItemState.SMALL)
@@ -75,35 +69,11 @@ object FaceComposer {
                 aodSmall = parts.clock.aodSmall?.let { own -> unscaled(child(face.aodSmall, item), item, ItemState.AOD_SMALL)?.let { placed(it, own.placement) } ?: own }
             )
         } ?: parts.clock
-        fun linkedCopy(item: CompositionItem): FaceNode? {
-            val widget = parts.widgets[item.style] ?: return null
-            val node = FaceEditor.scaleNode(widget.large, item.largeScale)
-            return placed(ids(node) { prefix(item.id) + it }, item.large ?: node.placement)
-        }
-        val linked = items.filter { item ->
-            if (!item.followsLarge) return@filter false
-            val current = child(small, item)?.let(::visible) ?: return@filter false
-            current == child(large, item)?.let(::visible) || current == linkedCopy(item)?.let(::visible)
-        }.mapTo(HashSet()) { it.id }
+        val linked = linkedItems(face, parts)
         val widgets = parts.widgets.toMutableMap()
-        val restored = HashSet<Int>()
-        items.filterNot { it.clock }.forEach { item ->
-            if (item.style in restored) return@forEach
-            val original = parts.widgets[item.style] ?: return@forEach
-            val prefix = prefix(item.id)
-            val largeChild = unscaled(child(large, item), item, ItemState.LARGE)
-            val smallChild = if (item.id in linked) null else unscaled(child(small, item), item, ItemState.SMALL)
-            if (largeChild == null && smallChild == null) return@forEach
-            val rebuilt = original.copy(
-                layers = face.layers.filter { it.id.startsWith(prefix) }.map { it.copy(id = it.id.removePrefix(prefix)) },
-                large = largeChild?.let { placed(ids(it) { id -> id.removePrefix(prefix) }, original.large.placement) } ?: original.large,
-                small = smallChild?.let { placed(ids(it) { id -> id.removePrefix(prefix) }, original.small.placement) } ?: original.small
-            )
-            widgets[item.style] = rebuilt.copy(
-                aodLarge = ItemGrouping.syncAod(rebuilt.large, original.aodLarge),
-                aodSmall = ItemGrouping.syncAod(rebuilt.small, original.aodSmall)
-            )
-            restored += item.style
+        itemWidgets(face, parts, linked).entries.reversed().forEach { (id, widget) ->
+            val style = items.first { it.id == id }.style
+            widgets[style] = widget
         }
         val placed = items.map { item ->
             fun shown(root: FaceNode?): FacePlacement? = child(root, item)?.placement?.takeUnless { it.hidden }
@@ -127,6 +97,58 @@ object FaceComposer {
         }
         return ComposedFaces(clock, widgets, parts.composition.copy(items = placed))
     }
+
+    fun itemWidgets(face: ClockFace, parts: ComposedFaces): Map<Int, ClockFace> {
+        val items = parts.composition.items
+        if (items.size == 1 && items[0].clock && items[0].isDefault) return emptyMap()
+        return itemWidgets(face, parts, linkedItems(face, parts))
+    }
+
+    private fun itemWidgets(face: ClockFace, parts: ComposedFaces, linked: Set<Int>): Map<Int, ClockFace> {
+        val large = face.large as? StackNode ?: return emptyMap()
+        val small = face.small as? StackNode ?: return emptyMap()
+        val result = LinkedHashMap<Int, ClockFace>()
+        parts.composition.items.filterNot { it.clock }.forEach { item ->
+            val original = parts.widgets[item.style] ?: return@forEach
+            val prefix = prefix(item.id)
+            val largeChild = unscaled(child(large, item), item, ItemState.LARGE)
+            val smallChild = if (item.id in linked) null else unscaled(child(small, item), item, ItemState.SMALL)
+            if (largeChild == null && smallChild == null) return@forEach
+            val rebuilt = original.copy(
+                layers = face.layers.filter { it.id.startsWith(prefix) }.map { it.copy(id = it.id.removePrefix(prefix)) },
+                large = largeChild?.let { placed(ids(it) { id -> id.removePrefix(prefix) }, original.large.placement) } ?: original.large,
+                small = smallChild?.let { placed(ids(it) { id -> id.removePrefix(prefix) }, original.small.placement) } ?: original.small
+            )
+            result[item.id] = rebuilt.copy(
+                aodLarge = ItemGrouping.syncAod(rebuilt.large, original.aodLarge),
+                aodSmall = ItemGrouping.syncAod(rebuilt.small, original.aodSmall)
+            )
+        }
+        return result
+    }
+
+    private fun linkedItems(face: ClockFace, parts: ComposedFaces): Set<Int> {
+        val large = face.large as? StackNode ?: return emptySet()
+        val small = face.small as? StackNode ?: return emptySet()
+        fun linkedCopy(item: CompositionItem): FaceNode? {
+            val widget = parts.widgets[item.style] ?: return null
+            val node = FaceEditor.scaleNode(widget.large, item.largeScale)
+            return placed(ids(node) { prefix(item.id) + it }, item.large ?: node.placement)
+        }
+        return parts.composition.items.filter { item ->
+            if (!item.followsLarge) return@filter false
+            val current = child(small, item)?.let(::visible) ?: return@filter false
+            current == child(large, item)?.let(::visible) || current == linkedCopy(item)?.let(::visible)
+        }.mapTo(HashSet()) { it.id }
+    }
+
+    private fun child(root: FaceNode?, item: CompositionItem): FaceNode? = (root as? StackNode)?.children?.firstOrNull { node ->
+        val first = firstLayer(node) ?: return@firstOrNull false
+        if (item.clock) isClockLayer(first) else itemOf(first) == item.id
+    }
+
+    private fun unscaled(node: FaceNode?, item: CompositionItem, state: ItemState): FaceNode? =
+        node?.let { FaceEditor.scaleNode(it, 1f / item.scale(state)) }
 
     fun syncLinked(before: ClockFace, after: ClockFace, composition: Composition): ClockFace {
         val large = after.large as? StackNode ?: return after
