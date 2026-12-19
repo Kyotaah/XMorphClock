@@ -100,6 +100,27 @@ class TranssionClockAdapter : ClockAdapter {
 
     private var lastDump = 0L
 
+    /** Finds every clock-looking view in the whole window, wherever Transsion put it. */
+    private fun scan(view: View, out: MutableList<String>, depth: Int) {
+        if (out.size >= 12 || depth > 40) return
+        val cls = view.javaClass.name
+        if (cls.contains("Clock") || cls.contains("TimeTextView")) {
+            val entry = try {
+                if (view.id != View.NO_ID) view.resources.getResourceEntryName(view.id) else "-"
+            } catch (_: Throwable) {
+                "?"
+            }
+            val parent = view.parent
+            out += "$entry:${view.javaClass.simpleName} parent=${parent?.javaClass?.simpleName}" +
+                "(${(parent as? View)?.let { p -> try { if (p.id != View.NO_ID) p.resources.getResourceEntryName(p.id) else "-" } catch (_: Throwable) { "?" } }}) " +
+                "vis=${view.visibility} shown=${view.isShown} a=${view.alpha} ${view.width}x${view.height}"
+            if (cls.contains("ClockSlot")) return
+        }
+        if (view is ViewGroup) {
+            for (index in 0 until view.childCount) scan(view.getChildAt(index), out, depth + 1)
+        }
+    }
+
     private fun describe(root: ViewGroup): String = (0 until root.childCount).joinToString(", ") { index ->
         val child = root.getChildAt(index)
         val entry = try {
@@ -131,7 +152,10 @@ class TranssionClockAdapter : ClockAdapter {
             val nowDump = SystemClock.uptimeMillis()
             if (!changed && nowDump - lastDump > DUMP_MS) {
                 lastDump = nowDump
-                HookEnv.log("$TAG frame: slotAttached=${slot?.parent != null} slotVis=${slot?.visibility} stock=${stock?.get() != null} children=${describe(root)}")
+                HookEnv.log("$TAG frame: slotAttached=${slot?.parent != null} slotVis=${slot?.visibility} slotShown=${slot?.isShown} stock=${stock?.get() != null}")
+                val found = mutableListOf<String>()
+                scan(root.rootView, found, 0)
+                HookEnv.log("$TAG clockViews(${found.size}): ${found.joinToString(" | ")}")
             }
             mirrorVisibility()
             val now = SystemClock.uptimeMillis()
