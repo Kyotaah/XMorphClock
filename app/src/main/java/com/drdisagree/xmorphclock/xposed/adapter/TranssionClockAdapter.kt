@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.os.SystemClock
 import android.view.View
 import android.view.ViewGroup
+import android.view.WindowManager
 import com.drdisagree.xmorphclock.xposed.clock.ClockHost
 import com.drdisagree.xmorphclock.xposed.hook.HookEnv
 import com.drdisagree.xmorphclock.xposed.hook.findMethod
@@ -99,6 +100,43 @@ class TranssionClockAdapter : ClockAdapter {
     }
 
     private var lastDump = 0L
+    private var lastWindows = 0L
+
+    private fun chain(view: View?): String {
+        val out = StringBuilder()
+        var current: Any? = view
+        var steps = 0
+        while (current is View && steps < 14) {
+            out.append(current.javaClass.simpleName).append(":v").append(current.visibility)
+                .append(":a").append(current.alpha).append(" < ")
+            current = current.parent
+            steps++
+        }
+        return out.toString()
+    }
+
+    /** Every top-level window SystemUI owns, with any clock-like views inside it. */
+    private fun dumpWindows() {
+        try {
+            val global = Class.forName("android.view.WindowManagerGlobal")
+            val instance = global.getMethod("getInstance").invoke(null)
+            val field = global.getDeclaredField("mViews").apply { isAccessible = true }
+            val views = field.get(instance) as? List<*> ?: return
+            views.forEachIndexed { index, item ->
+                val view = item as? View ?: return@forEachIndexed
+                val params = view.layoutParams as? WindowManager.LayoutParams
+                val found = mutableListOf<String>()
+                scan(view, found, 0)
+                HookEnv.log(
+                    "$TAG window#$index ${view.javaClass.simpleName} title=${params?.title} type=${params?.type} " +
+                        "vis=${view.visibility} shown=${view.isShown} a=${view.alpha} ${view.width}x${view.height} " +
+                        "clocks=${found.size}: ${found.take(5).joinToString(" | ")}"
+                )
+            }
+        } catch (throwable: Throwable) {
+            HookEnv.log("$TAG windows failed", throwable)
+        }
+    }
 
     /** Finds every clock-looking view in the whole window, wherever Transsion put it. */
     private fun scan(view: View, out: MutableList<String>, depth: Int) {
@@ -156,6 +194,11 @@ class TranssionClockAdapter : ClockAdapter {
                 val found = mutableListOf<String>()
                 scan(root.rootView, found, 0)
                 HookEnv.log("$TAG clockViews(${found.size}): ${found.joinToString(" | ")}")
+                HookEnv.log("$TAG slotChain: ${chain(slot)}")
+                if (nowDump - lastWindows > WINDOWS_MS) {
+                    lastWindows = nowDump
+                    dumpWindows()
+                }
             }
             mirrorVisibility()
             val now = SystemClock.uptimeMillis()
@@ -244,6 +287,7 @@ class TranssionClockAdapter : ClockAdapter {
 
 private const val TAG = "TranssionClock"
 private const val DUMP_MS = 2_000L
+private const val WINDOWS_MS = 6_000L
 private const val SECTION_CLASS = "com.android.systemui.keyguard.ui.sections.TrClockSection"
 private const val CLOCK_VIEW_CLASS = "com.transsion.keyguard.clock.ui.KeyguardClockView"
 private const val ADD_VIEWS = "addViews"
