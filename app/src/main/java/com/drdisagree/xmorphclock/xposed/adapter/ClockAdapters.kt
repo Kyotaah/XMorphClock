@@ -8,6 +8,7 @@ object ClockAdapters {
 
     private val adapters: List<ClockAdapter> = listOf(
         ComposeElementAdapter(),
+        TranssionClockAdapter(),
         ClockSectionAdapter(),
         ClockSwitchAdapter()
     )
