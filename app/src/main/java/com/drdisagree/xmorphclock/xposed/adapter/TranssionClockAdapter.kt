@@ -75,21 +75,39 @@ class TranssionClockAdapter : ClockAdapter {
     )
 
     override fun install(host: ClockHost) {
+        HookEnv.log("$TAG install: addViews=${addViews != null} removeViews=${removeViews != null} applyConstraints=${applyConstraints != null} enabled=${host.isEnabled}")
         addViews?.hookAfter { chain, _ ->
             HookReporter.count("trAddViews")
             val root = chain.args.getOrNull(0) as? ViewGroup ?: return@hookAfter
+            HookEnv.log("$TAG addViews: root=${root.javaClass.name} children=${describe(root)}")
             watch(host, root)
         }
-        removeViews?.hookAfter { _, _ -> detach() }
+        removeViews?.hookAfter { _, _ ->
+            HookEnv.log("$TAG removeViews")
+            detach()
+        }
         applyConstraints?.hookAfter { chain, _ ->
             HookReporter.count("trApplyConstraints")
             val set = chain.args.getOrNull(0) ?: return@hookAfter
+            HookEnv.log("$TAG applyConstraints: enabled=${host.isEnabled} slotId=${slot?.id} clockId=$clockId")
             if (!host.isEnabled) {
                 restore()
                 return@hookAfter
             }
             constrain(set)
         }
+    }
+
+    private var lastDump = 0L
+
+    private fun describe(root: ViewGroup): String = (0 until root.childCount).joinToString(", ") { index ->
+        val child = root.getChildAt(index)
+        val entry = try {
+            if (child.id != View.NO_ID) root.resources.getResourceEntryName(child.id) else "-"
+        } catch (_: Throwable) {
+            "?"
+        }
+        "$entry:${child.javaClass.simpleName}:vis=${child.visibility}"
     }
 
     @SuppressLint("DiscouragedApi")
@@ -100,6 +118,7 @@ class TranssionClockAdapter : ClockAdapter {
             return
         }
         clockId = id
+        HookEnv.log("$TAG watch: clockId=$id alreadyWatching=${watchedRoot?.get() === root}")
         if (watchedRoot?.get() === root) return
         watchedRoot = WeakReference(root)
         root.onEachPreDrawGate {
@@ -109,6 +128,11 @@ class TranssionClockAdapter : ClockAdapter {
             }
             if (!root.isVisibleOnScreen()) return@onEachPreDrawGate true
             val changed = enforce(host, root)
+            val nowDump = SystemClock.uptimeMillis()
+            if (!changed && nowDump - lastDump > DUMP_MS) {
+                lastDump = nowDump
+                HookEnv.log("$TAG frame: slotAttached=${slot?.parent != null} slotVis=${slot?.visibility} stock=${stock?.get() != null} children=${describe(root)}")
+            }
             mirrorVisibility()
             val now = SystemClock.uptimeMillis()
             if (changed && now - lastCancel > CANCEL_GAP_MS) {
@@ -134,6 +158,7 @@ class TranssionClockAdapter : ClockAdapter {
             val at = position.coerceIn(0, root.childCount)
             if (params != null) root.addView(ours, at, params) else root.addView(ours, at)
             stock = WeakReference(child)
+            HookEnv.log("$TAG swap: replaced ${child.javaClass.name} at $position with ${ours.javaClass.name} id=$clockId vis=${child.visibility}")
             changed = true
         }
         if (changed) {
@@ -165,6 +190,7 @@ class TranssionClockAdapter : ClockAdapter {
         val access = constraints ?: return
         val id = slot?.id?.takeIf { it != View.NO_ID } ?: clockId.takeIf { it != View.NO_ID } ?: return
         try {
+            HookEnv.log("$TAG constrain: id=$id dynamic=${ModulePrefs.isDynamicClock}")
             access.wrapHeight(set, id)
             if (ModulePrefs.isDynamicClock) access.fillWidth(set, id) else access.spanParent(set, id)
         } catch (throwable: Throwable) {
@@ -173,6 +199,7 @@ class TranssionClockAdapter : ClockAdapter {
     }
 
     private fun restore() {
+        HookEnv.log("$TAG restore")
         val ours = slot ?: return
         val parent = ours.parent as? ViewGroup ?: return
         val original = stock?.get()
@@ -191,6 +218,8 @@ class TranssionClockAdapter : ClockAdapter {
     }
 }
 
+private const val TAG = "TranssionClock"
+private const val DUMP_MS = 2_000L
 private const val SECTION_CLASS = "com.android.systemui.keyguard.ui.sections.TrClockSection"
 private const val CLOCK_VIEW_CLASS = "com.transsion.keyguard.clock.ui.KeyguardClockView"
 private const val ADD_VIEWS = "addViews"
