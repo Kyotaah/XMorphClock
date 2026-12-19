@@ -14,7 +14,7 @@ on:
 jobs:
   build:
     name: Build Dev APK
-    if: github.repository_owner == 'Mahmud0808'
+    if: github.repository_owner == 'Kyotaah'
     runs-on: ubuntu-latest
 
     steps:
